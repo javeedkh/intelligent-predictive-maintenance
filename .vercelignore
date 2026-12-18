@@ -1,0 +1,12 @@
+.git/
+.pytest_cache/
+.venv/
+.venv311/
+venv/
+env/
+**/__pycache__/
+**/node_modules/
+**/.next/
+data/
+notebooks/
+tests/

@@ -60,7 +60,7 @@ flowchart LR
 
 - **Frontend:** Next.js, React, TypeScript, Recharts
 - **Backend:** FastAPI, Python 3.11+, Pandas, NumPy
-- **Machine Learning & Explainability:** Scikit-learn, XGBoost, Isolation Forest, CalibratedClassifierCV, SHAP, Joblib
+- **Machine Learning & Explainability:** Scikit-learn, Isolation Forest, CalibratedClassifierCV, Joblib; optional local XGBoost and SHAP
 - **Offline Visualization & Analysis:** Matplotlib, Seaborn, Jupyter Notebook
 - **Database:** SQLite locally; PostgreSQL with foreign keys, indexes, and transactional commits on Vercel
 - **Hosted files:** Private Vercel Blob for uploaded datasets and trained models
@@ -167,6 +167,8 @@ The Next.js UI and FastAPI service run in separate terminals. From the repositor
 ```powershell
 py -3.11 -m venv .venv311
 .\.venv311\Scripts\python.exe -m pip install -r requirements-api.txt
+# Optional local-only XGBoost and SHAP explanations:
+.\.venv311\Scripts\python.exe -m pip install -r requirements-dev.txt
 $env:API_KEY = "local-dev-key"
 .\.venv311\Scripts\python.exe -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 ```
@@ -193,7 +195,7 @@ This repository is configured as one Vercel project with two Services: Next.js s
 2. Connect a PostgreSQL database through the Vercel Marketplace (for example, Neon) and make its pooled connection string available as `DATABASE_URL`.
 3. Create and connect a **private** Vercel Blob store to the project. Its `BLOB_STORE_ID` and Vercel OIDC credentials are provided by the connection. Dataset uploads are limited to 4 MB to fit Vercel Function request limits.
 4. Add a strong random `API_KEY` to the Vercel project's Production and Preview environments. It is shared by the services and is used only server-side. The backend runs on Python 3.12 as specified by `.python-version`.
-5. Deploy, then use Dataset Management to load or upload the dataset and Model Performance to train the model. Use fast-mode training on Vercel; exhaustive grid search remains available for local runs only. PostgreSQL stores application records; private Blob stores datasets and model artifacts. Do not use SQLite or local files as hosted persistent storage.
+5. Deploy, then use Dataset Management to load or upload the dataset and Model Performance to train the model. Use fast-mode training on Vercel; exhaustive grid search, XGBoost, and SHAP are optional local-only extras because of Vercel's function bundle limit. Vercel uses the built-in model-weighted explanation fallback. PostgreSQL stores application records; private Blob stores datasets and model artifacts. Do not use SQLite or local files as hosted persistent storage.
 6. Enable Vercel Deployment Protection or add application authentication before exposing the management UI publicly. The API key protects only service-to-service requests, not individual site visitors.
 
 The backend health check is `/health`; authenticated application endpoints are under `/api/`. A successful local build does not verify the Vercel deployment or replace connecting the required PostgreSQL and Blob services.
@@ -203,7 +205,7 @@ The backend health check is `/health`; authenticated application endpoints are u
 ## 14. Testing Instructions
 
 ```bat
-.\.venv311\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv311\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
 .\.venv311\Scripts\python.exe -m pytest -v
 ```
 
