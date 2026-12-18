@@ -8,16 +8,21 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 DATA_DIR = BASE_DIR / "data"
-DATABASE_DIR = DATA_DIR / "database"
+RUNTIME_DATA_DIR = (
+    Path(os.getenv("TMPDIR", "/tmp")) / "predictive-maintenance"
+    if os.getenv("VERCEL")
+    else DATA_DIR
+)
+DATABASE_DIR = RUNTIME_DATA_DIR / "database"
 
 def _configured_path(name: str, default: Path) -> Path:
     path = Path(os.getenv(name, str(default)))
     return path if path.is_absolute() else BASE_DIR / path
 
 
-RAW_DATA_DIR = _configured_path("RAW_DATA_DIR", DATA_DIR / "raw")
-PROCESSED_DATA_DIR = _configured_path("PROCESSED_DATA_DIR", DATA_DIR / "processed")
-MODELS_DIR = _configured_path("MODELS_DIR", DATA_DIR / "models")
+RAW_DATA_DIR = _configured_path("RAW_DATA_DIR", RUNTIME_DATA_DIR / "raw")
+PROCESSED_DATA_DIR = _configured_path("PROCESSED_DATA_DIR", RUNTIME_DATA_DIR / "processed")
+MODELS_DIR = _configured_path("MODELS_DIR", RUNTIME_DATA_DIR / "models")
 
 for _directory in (RAW_DATA_DIR, PROCESSED_DATA_DIR, MODELS_DIR, DATABASE_DIR):
     _directory.mkdir(parents=True, exist_ok=True)

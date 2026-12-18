@@ -6,7 +6,7 @@
 
 ## 1. Project Introduction
 
-The **Intelligent Predictive Maintenance System** is an industrial AI web platform with a **Next.js** frontend and **FastAPI** backend. It uses Scikit-learn, XGBoost, Isolation Forest, SHAP, and SQLite to monitor machine telemetry, detect abnormal sensor patterns, estimate equipment failure risk, explain model factors, manage assets, and track alerts and maintenance.
+The **Intelligent Predictive Maintenance System** is an industrial AI web platform with a **Next.js** frontend and **FastAPI** backend. It uses Scikit-learn, XGBoost, Isolation Forest, SHAP, and SQLite locally (PostgreSQL on Vercel) to monitor machine telemetry, detect abnormal sensor patterns, estimate equipment failure risk, explain model factors, manage assets, and track alerts and maintenance.
 
 ---
 
@@ -30,7 +30,7 @@ This system replaces reactive and static maintenance workflows with a modular pr
 
 1. Ingests and cleans official **UCI AI4I 2020 Predictive Maintenance** data without target leakage.
 2. Trains, compares, calibrates, and versions supervised failure classifiers alongside an unsupervised **Isolation Forest** anomaly detector.
-3. Provides a web interface with persistent **SQLite** storage, configurable risk thresholds, SHAP-based feature explanations, rule-based inspection suggestions, and reproducible live sensor simulation.
+3. Provides a web interface with configurable persistent storage, risk thresholds, SHAP-based feature explanations, rule-based inspection suggestions, and reproducible live sensor simulation.
 
 ---
 
@@ -48,7 +48,7 @@ flowchart LR
     H["Live Sensor Simulator / Manual Entry"] --> I["Prediction Engine + SHAP Explainability"]
     G --> I
     I --> J["Rule-Based Recommendation & Alert Engine"]
-    I --> K["SQLite Database (8 Relational Tables)"]
+    I --> K["SQLite locally / PostgreSQL on Vercel"]
     J --> K
     K --> L["FastAPI Backend"]
     L --> M["Next.js Web Interface (10 Sections)"]
@@ -62,7 +62,8 @@ flowchart LR
 - **Backend:** FastAPI, Python 3.11+, Pandas, NumPy
 - **Machine Learning & Explainability:** Scikit-learn, XGBoost, Isolation Forest, CalibratedClassifierCV, SHAP, Joblib
 - **Offline Visualization & Analysis:** Matplotlib, Seaborn, Jupyter Notebook
-- **Database:** SQLite3 with foreign keys, indexes, and transactional commits
+- **Database:** SQLite locally; PostgreSQL with foreign keys, indexes, and transactional commits on Vercel
+- **Hosted files:** Private Vercel Blob for uploaded datasets and trained models
 - **Testing:** Pytest
 
 ---
@@ -146,7 +147,7 @@ The top candidate by held-out test **PR-AUC** is wrapped with `CalibratedClassif
 
 ## 12. Database Architecture
 
-SQLite (`data/database/predictive_maintenance.db`) with 8 normalized tables, foreign keys (`ON DELETE CASCADE`), indexes, and atomic transactions:
+SQLite locally (`data/database/predictive_maintenance.db`) or PostgreSQL on Vercel, with 8 normalized tables, foreign keys (`ON DELETE CASCADE`), indexes, and atomic transactions:
 
 - `machines`
 - `sensor_readings`
@@ -176,30 +177,33 @@ In a second PowerShell terminal:
 Set-Location .\web
 npm ci
 $env:BACKEND_API_URL = "http://127.0.0.1:8000"
-$env:BACKEND_API_KEY = "local-dev-key"
+$env:API_KEY = "local-dev-key"
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-### Deploying the web app
+### Deploying the complete app to Vercel
 
-Deploy the backend and frontend separately:
+This repository is configured as one Vercel project with two Services: Next.js serves the website, and a private FastAPI service handles the API. The frontend calls FastAPI using a Vercel service binding; both are deployed from the repository root and share a deployment URL.
 
 > **Access control:** The server-side API key keeps the backend secret out of browser code, but it does not authenticate visitors to the Next.js site. Restrict Vercel access with an authentication/protection layer before deploying this management interface publicly; otherwise visitors can use the site's proxy to change data, upload datasets, and start model training.
 
-1. **FastAPI backend:** Create a Python web service on a host such as Render. Set the build command to `pip install -r requirements-api.txt` and the start command to `uvicorn api.main:app --host 0.0.0.0 --port $PORT`. Configure `ENVIRONMENT=production`, a long random `API_KEY`, `DATABASE_PATH=/var/data/predictive_maintenance.db`, `RAW_DATA_DIR=/var/data/raw`, `PROCESSED_DATA_DIR=/var/data/processed`, and `MODELS_DIR=/var/data/models`. Attach a persistent disk mounted at `/var/data` so SQLite data, uploaded datasets, and trained model files survive deployments.
-2. **Next.js frontend:** Import this repository into Vercel and set **Root Directory** to `web`. Add `BACKEND_API_URL` as the backend base URL (without `/api`) and `BACKEND_API_KEY` as the same secret used by the backend. The API key is added by the server-side proxy and is not exposed to browser code.
-3. Load or upload a dataset and train the model from Dataset Management and Model Performance after the backend is deployed. The local database and model artifacts are intentionally not committed to Git.
+1. Import the repository into Vercel and keep the **Root Directory** at the repository root. Do not select only `web/`; `vercel.json` declares both service roots.
+2. Connect a PostgreSQL database through the Vercel Marketplace (for example, Neon) and make its pooled connection string available as `DATABASE_URL`.
+3. Create and connect a **private** Vercel Blob store to the project. Its `BLOB_STORE_ID` and Vercel OIDC credentials are provided by the connection. Dataset uploads are limited to 4 MB to fit Vercel Function request limits.
+4. Add a strong random `API_KEY` to the Vercel project's Production and Preview environments. It is shared by the services and is used only server-side. The backend runs on Python 3.12 as specified by `.python-version`.
+5. Deploy, then use Dataset Management to load or upload the dataset and Model Performance to train the model. Use fast-mode training on Vercel; exhaustive grid search remains available for local runs only. PostgreSQL stores application records; private Blob stores datasets and model artifacts. Do not use SQLite or local files as hosted persistent storage.
+6. Enable Vercel Deployment Protection or add application authentication before exposing the management UI publicly. The API key protects only service-to-service requests, not individual site visitors.
 
-The backend health check is available at `/health`; authenticated application endpoints are under `/api/`.
+The backend health check is `/health`; authenticated application endpoints are under `/api/`. A successful local build does not verify the Vercel deployment or replace connecting the required PostgreSQL and Blob services.
 
 ---
 
 ## 14. Testing Instructions
 
 ```bat
-.\.venv311\Scripts\python.exe -m pip install -r requirements.txt -r requirements-api.txt
+.\.venv311\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv311\Scripts\python.exe -m pytest -v
 ```
 

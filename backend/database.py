@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -19,17 +21,93 @@ from models.schemas import AlertRecord, MachineRecord, MaintenanceRecord
 from utils.helpers import utc_now_iso
 
 
-class DatabaseManager:
-    """Persistent SQLite storage manager for the Predictive Maintenance System."""
+class _PostgresCursor:
+    def __init__(self, cursor: Any, lastrowid: Optional[int] = None) -> None:
+        self._cursor = cursor
+        self.lastrowid = lastrowid
 
-    def __init__(self, db_path: Path | str = DATABASE_PATH) -> None:
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+    @property
+    def description(self) -> Any:
+        return self._cursor.description
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    def fetchone(self) -> Any:
+        return self._cursor.fetchone()
+
+    def fetchall(self) -> list[Any]:
+        return self._cursor.fetchall()
+
+
+class _PostgresConnection:
+    _AUTO_ID_COLUMNS = {
+        "sensor_readings": "reading_id",
+        "predictions": "prediction_id",
+        "maintenance_records": "record_id",
+        "alerts": "alert_id",
+        "model_versions": "version_id",
+        "dataset_info": "dataset_id",
+    }
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    def execute(self, query: str, parameters: Any = ()) -> _PostgresCursor:
+        statement = query.strip().rstrip(";")
+        match = re.match(r"INSERT\s+INTO\s+([a-z_]+)", statement, re.IGNORECASE)
+        id_column = (
+            self._AUTO_ID_COLUMNS.get(match.group(1).lower())
+            if match
+            else None
+        )
+        if id_column and " RETURNING " not in statement.upper():
+            statement = f"{statement} RETURNING {id_column}"
+        cursor = self._connection.execute(statement.replace("?", "%s"), parameters)
+        lastrowid = None
+        if id_column:
+            row = cursor.fetchone()
+            lastrowid = int(row[id_column]) if row else None
+        return _PostgresCursor(cursor, lastrowid)
+
+    def executescript(self, script: str) -> None:
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+
+class DatabaseManager:
+    """Persistent storage for local SQLite and hosted PostgreSQL deployments."""
+
+    def __init__(self, db_path: Optional[Path | str] = None) -> None:
+        self.database_url = (
+            os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+            if db_path is None
+            else None
+        )
+        self.is_remote = bool(self.database_url)
+        if os.getenv("VERCEL") and db_path is None and not self.is_remote:
+            raise RuntimeError(
+                "Set DATABASE_URL to a persistent PostgreSQL connection before deploying."
+            )
+        self.db_path: Optional[Path] = None
+        if not self.is_remote:
+            self.db_path = Path(db_path or DATABASE_PATH)
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.initialize_database()
 
     @contextmanager
-    def transaction(self) -> Generator[sqlite3.Connection, None, None]:
-        """Yield a SQLite connection wrapped in an explicit transaction."""
+    def transaction(self) -> Generator[Any, None, None]:
+        """Yield a transaction against the configured persistent database."""
+        if self.is_remote:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
+                yield _PostgresConnection(conn)
+            return
+
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -42,11 +120,24 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    @property
+    def database_initialized(self) -> bool:
+        return self.is_remote or bool(self.db_path and self.db_path.exists())
+
+    def _read_frame(self, query: str, parameters: Any = ()) -> pd.DataFrame:
+        with self.transaction() as conn:
+            cursor = conn.execute(query, parameters)
+            rows = cursor.fetchall()
+            columns = [
+                getattr(column, "name", None) or column[0]
+                for column in (cursor.description or [])
+            ]
+        return pd.DataFrame([dict(row) for row in rows], columns=columns)
+
     def initialize_database(self) -> None:
         """Create all 8 relational tables, indexes, and default settings if absent."""
         with self.transaction() as conn:
-            conn.executescript(
-                """
+            schema = """
                 CREATE TABLE IF NOT EXISTS machines (
                     machine_id TEXT PRIMARY KEY,
                     machine_name TEXT NOT NULL,
@@ -183,7 +274,11 @@ class DatabaseManager:
                 CREATE INDEX IF NOT EXISTS idx_maintenance_machine_date
                     ON maintenance_records(machine_id, maintenance_date DESC);
                 """
-            )
+            if self.is_remote:
+                schema = schema.replace(
+                    "INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY"
+                ).replace(" REAL ", " DOUBLE PRECISION ")
+            conn.executescript(schema)
             now = utc_now_iso()
             defaults = {
                 "risk_thresholds": DEFAULT_RISK_THRESHOLDS,
@@ -192,8 +287,9 @@ class DatabaseManager:
             for key, value in defaults.items():
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO application_settings (setting_key, setting_value_json, updated_at)
+                    INSERT INTO application_settings (setting_key, setting_value_json, updated_at)
                     VALUES (?, ?, ?)
+                    ON CONFLICT(setting_key) DO NOTHING
                     """,
                     (key, json.dumps(value), now),
                 )
@@ -313,11 +409,7 @@ class DatabaseManager:
         return dict(row) if row else None
 
     def list_machines(self) -> pd.DataFrame:
-        with self.transaction() as conn:
-            df = pd.read_sql_query(
-                "SELECT * FROM machines ORDER BY machine_id ASC", conn
-            )
-        return df
+        return self._read_frame("SELECT * FROM machines ORDER BY machine_id ASC")
 
     # ------------------------------------------------------------------
     # Sensor Readings & Predictions (Transactional)
@@ -478,8 +570,7 @@ class DatabaseManager:
             params.append(machine_id)
         query += " ORDER BY recorded_at DESC, reading_id DESC LIMIT ?"
         params.append(limit)
-        with self.transaction() as conn:
-            return pd.read_sql_query(query, conn, params=params)
+        return self._read_frame(query, params)
 
     def get_predictions(
         self,
@@ -497,8 +588,7 @@ class DatabaseManager:
             params.append(risk_category)
         query += " ORDER BY predicted_at DESC, prediction_id DESC LIMIT ?"
         params.append(limit)
-        with self.transaction() as conn:
-            return pd.read_sql_query(query, conn, params=params)
+        return self._read_frame(query, params)
 
     # ------------------------------------------------------------------
     # Maintenance Records
@@ -541,8 +631,7 @@ class DatabaseManager:
             params.append(machine_id)
         query += " ORDER BY maintenance_date DESC, record_id DESC LIMIT ?"
         params.append(limit)
-        with self.transaction() as conn:
-            return pd.read_sql_query(query, conn, params=params)
+        return self._read_frame(query, params)
 
     # ------------------------------------------------------------------
     # Alerts (with deduplication by active fingerprint)
@@ -628,8 +717,7 @@ class DatabaseManager:
             params.append(severity)
         query += " ORDER BY created_at DESC, alert_id DESC LIMIT ?"
         params.append(limit)
-        with self.transaction() as conn:
-            return pd.read_sql_query(query, conn, params=params)
+        return self._read_frame(query, params)
 
     # ------------------------------------------------------------------
     # Model Versions & Dataset Info
@@ -684,10 +772,9 @@ class DatabaseManager:
             )
 
     def get_model_versions(self) -> pd.DataFrame:
-        with self.transaction() as conn:
-            return pd.read_sql_query(
-                "SELECT * FROM model_versions ORDER BY version_id DESC", conn
-            )
+        return self._read_frame(
+            "SELECT * FROM model_versions ORDER BY version_id DESC"
+        )
 
     def register_dataset_info(
         self,

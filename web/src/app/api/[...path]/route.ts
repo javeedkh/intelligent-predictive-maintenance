@@ -6,10 +6,10 @@ type RouteContext = {
 
 async function forward(request: Request, context: RouteContext) {
   const backendUrl = process.env.BACKEND_API_URL?.replace(/\/+$/, "");
-  const apiKey = process.env.BACKEND_API_KEY;
+  const apiKey = process.env.API_KEY;
   if (!backendUrl || !apiKey) {
     return NextResponse.json(
-      { detail: "Set BACKEND_API_URL and BACKEND_API_KEY in the web deployment environment." },
+      { detail: "Configure the FastAPI service binding and API_KEY environment variable." },
       { status: 503 },
     );
   }

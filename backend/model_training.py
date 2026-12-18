@@ -50,6 +50,7 @@ from config.settings import (
     VALID_PRODUCT_TYPES,
 )
 from utils.helpers import utc_now_iso
+from utils.object_storage import put_blob_bytes
 
 
 def build_preprocessor() -> ColumnTransformer:
@@ -371,6 +372,17 @@ def train_and_evaluate_models(
 
     joblib.dump(artifact_bundle, versioned_path)
     joblib.dump(artifact_bundle, active_path)
+    version_blob_path = f"models/{model_filename}"
+    persisted_version_path = put_blob_bytes(
+        version_blob_path,
+        versioned_path.read_bytes(),
+        "application/octet-stream",
+    )
+    put_blob_bytes(
+        "models/active_model.joblib",
+        active_path.read_bytes(),
+        "application/octet-stream",
+    )
 
     if db is not None:
         db.register_model_version(
@@ -382,7 +394,7 @@ def train_and_evaluate_models(
             metrics=final_metrics,
             feature_names=list(ALL_MODEL_FEATURES),
             config=training_config,
-            artifact_path=str(versioned_path),
+            artifact_path=persisted_version_path or str(versioned_path),
             set_active=True,
         )
 

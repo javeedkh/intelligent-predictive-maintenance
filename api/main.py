@@ -38,13 +38,18 @@ from config.settings import (
 )
 from models.model_manager import ModelManager
 from models.schemas import MachineRecord, MaintenanceRecord, SensorInput
+from utils.object_storage import get_blob_bytes, put_blob_bytes
 
 
 _database = DatabaseManager()
 _model_manager = ModelManager()
 _development_api_key = "local-dev-key"
 _api_key = os.getenv("API_KEY")
-if not _api_key and os.getenv("ENVIRONMENT", "development").lower() != "production":
+if (
+    not _api_key
+    and not os.getenv("VERCEL")
+    and os.getenv("ENVIRONMENT", "development").lower() != "production"
+):
     _api_key = _development_api_key
 
 app = FastAPI(
@@ -273,8 +278,16 @@ def _active_model_summary(model_manager: ModelManager) -> Optional[dict[str, Any
 
 
 def _dataset_frame() -> Optional[pd.DataFrame]:
+    processed_blob = get_blob_bytes("datasets/processed.csv")
+    if processed_blob is not None:
+        return pd.read_csv(io.BytesIO(processed_blob))
     if PROCESSED_DATASET_PATH.exists():
         return pd.read_csv(PROCESSED_DATASET_PATH)
+    raw_blob = get_blob_bytes("datasets/raw.csv")
+    if raw_blob is not None:
+        raw_df, _ = load_csv_dataset(io.BytesIO(raw_blob))
+        if raw_df is not None:
+            return clean_dataset(raw_df)[0]
     if RAW_DATASET_PATH.exists():
         raw_df, _ = load_csv_dataset(RAW_DATASET_PATH)
         if raw_df is not None:
@@ -297,10 +310,16 @@ def _store_dataset(
         df.to_csv(RAW_DATASET_PATH, index=False)
     PROCESSED_DATASET_PATH.parent.mkdir(parents=True, exist_ok=True)
     cleaned.to_csv(PROCESSED_DATASET_PATH, index=False)
+    raw_blob_path = put_blob_bytes(
+        "datasets/raw.csv", RAW_DATASET_PATH.read_bytes(), "text/csv"
+    )
+    put_blob_bytes(
+        "datasets/processed.csv", PROCESSED_DATASET_PATH.read_bytes(), "text/csv"
+    )
     db.register_dataset_info(
         dataset_name=dataset_name,
         source_type=source_type,
-        file_path=str(RAW_DATASET_PATH),
+        file_path=raw_blob_path or str(RAW_DATASET_PATH),
         total_rows=summary["initial_rows"],
         cleaned_rows=summary["final_rows"],
         failure_count=summary["failure_count"],
@@ -350,6 +369,7 @@ def get_config(
         "simulation_profiles": SIMULATION_PROFILES,
         "risk_thresholds": db.get_risk_thresholds(),
         "sensor_limits": db.get_sensor_limits(),
+        "full_grid_training_enabled": not bool(os.getenv("VERCEL")),
     }
 
 
@@ -630,14 +650,18 @@ def get_settings(db: DatabaseManager = Depends(get_database)) -> dict[str, Any]:
     )
     with db.transaction() as connection:
         record_counts = {
-            table: int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            table: int(
+                connection.execute(
+                    f"SELECT COUNT(*) AS record_count FROM {table}"
+                ).fetchone()["record_count"]
+            )
             for table in tables
         }
     return {
         "risk_thresholds": db.get_risk_thresholds(),
         "sensor_limits": db.get_sensor_limits(),
         "storage": {
-            "database_initialized": db.db_path.exists(),
+            "database_initialized": db.database_initialized,
             "record_counts": record_counts,
         },
     }
@@ -683,7 +707,13 @@ def get_dataset(db: DatabaseManager = Depends(get_database)) -> dict[str, Any]:
 
 @router.post("/dataset/download")
 def download_dataset(db: DatabaseManager = Depends(get_database)) -> dict[str, Any]:
-    raw_df, report = load_or_download_dataset(force_download=not RAW_DATASET_PATH.exists())
+    raw_blob = get_blob_bytes("datasets/raw.csv")
+    if raw_blob is not None:
+        raw_df, report = load_csv_dataset(io.BytesIO(raw_blob))
+    else:
+        raw_df, report = load_or_download_dataset(
+            force_download=not RAW_DATASET_PATH.exists()
+        )
     if raw_df is None:
         raise HTTPException(
             status_code=502,
@@ -705,9 +735,9 @@ async def upload_dataset(
 ) -> dict[str, Any]:
     if not file.filename or Path(file.filename).suffix.lower() != ".csv":
         raise HTTPException(status_code=415, detail="Upload a CSV file.")
-    content = await file.read(20 * 1024 * 1024 + 1)
-    if len(content) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Dataset upload exceeds the 20 MB limit.")
+    content = await file.read(4 * 1024 * 1024 + 1)
+    if len(content) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Dataset upload exceeds the 4 MB limit.")
     raw_df, report = load_csv_dataset(io.BytesIO(content))
     if raw_df is None:
         raise HTTPException(status_code=422, detail={"errors": report.get("errors", [])})
@@ -738,9 +768,13 @@ def train_model(
     db: DatabaseManager = Depends(get_database),
     model_manager: ModelManager = Depends(get_model_manager),
 ) -> dict[str, Any]:
-    if PROCESSED_DATASET_PATH.exists():
-        cleaned = pd.read_csv(PROCESSED_DATASET_PATH)
-    else:
+    if os.getenv("VERCEL") and not payload.fast_mode:
+        raise HTTPException(
+            status_code=422,
+            detail="Full grid search exceeds the Vercel function limit. Use fast-mode training.",
+        )
+    cleaned = _dataset_frame()
+    if cleaned is None:
         raw_df, report = load_or_download_dataset()
         if raw_df is None:
             raise HTTPException(
@@ -748,9 +782,15 @@ def train_model(
                 detail="Load a valid dataset before training: "
                 + " ".join(report.get("errors", [])),
             )
-        cleaned, _ = clean_dataset(raw_df)
-        PROCESSED_DATASET_PATH.parent.mkdir(parents=True, exist_ok=True)
-        cleaned.to_csv(PROCESSED_DATASET_PATH, index=False)
+        _store_dataset(
+            db,
+            raw_df,
+            "UCI AI4I 2020 Predictive Maintenance Dataset",
+            "Official UCI / Local Cache",
+        )
+        cleaned = _dataset_frame()
+        if cleaned is None:
+            raise HTTPException(status_code=500, detail="Dataset storage failed.")
 
     bundle = train_and_evaluate_models(cleaned, db=db, fast_mode=payload.fast_mode)
     model_manager.load_active_model(force_reload=True)

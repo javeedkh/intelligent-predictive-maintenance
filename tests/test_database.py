@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.database import DatabaseManager
+import pytest
+
+from backend.database import DatabaseManager, _PostgresConnection
 from models.schemas import MachineRecord, MaintenanceRecord
 
 
@@ -80,3 +82,46 @@ def test_machine_edit_and_delete(temp_db: DatabaseManager, registered_machine: M
 
     temp_db.delete_machine("MCH-101")
     assert temp_db.get_machine("MCH-101") is None
+
+
+def test_postgres_adapter_translates_insert_and_returns_generated_id() -> None:
+    class Cursor:
+        def fetchone(self) -> dict[str, int]:
+            return {"reading_id": 17}
+
+        def fetchall(self) -> list[dict[str, int]]:
+            return []
+
+    class Connection:
+        statement = ""
+        parameters: tuple[object, ...] = ()
+
+        def execute(
+            self, statement: str, parameters: tuple[object, ...]
+        ) -> Cursor:
+            self.statement = statement
+            self.parameters = parameters
+            return Cursor()
+
+    connection = Connection()
+    cursor = _PostgresConnection(connection).execute(
+        "INSERT INTO sensor_readings (machine_id) VALUES (?)",
+        ("MCH-101",),
+    )
+
+    assert connection.statement == (
+        "INSERT INTO sensor_readings (machine_id) VALUES (%s) RETURNING reading_id"
+    )
+    assert connection.parameters == ("MCH-101",)
+    assert cursor.lastrowid == 17
+
+
+def test_vercel_requires_a_persistent_database_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
+
+    with pytest.raises(RuntimeError, match="persistent PostgreSQL"):
+        DatabaseManager()

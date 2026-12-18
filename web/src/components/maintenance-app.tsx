@@ -871,6 +871,7 @@ function AnalyticsPage() {
 function ModelPage() {
   const [refresh, setRefresh] = useState(0);
   const { data, loading, error } = useResource<{ active_model: ModelSummary | null; versions: Array<Record<string, unknown>> }>("model", refresh);
+  const { data: runtimeConfig } = useResource<{ full_grid_training_enabled: boolean }>("config");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function train(fastMode: boolean) {
@@ -905,10 +906,10 @@ function ModelPage() {
     <>
       <PageHeading title="Model Performance" description="Review test metrics and retrain the failure-risk and anomaly pipeline." />
       <ErrorNotice message={error} />
-      {message && <Notice tone={message.includes("failed") || message.includes("No ") ? "warning" : "success"}>{message}</Notice>}
+      {message && <Notice tone={["failed", "No ", "exceeds", "disabled"].some((word) => message.toLowerCase().includes(word.toLowerCase())) ? "warning" : "success"}>{message}</Notice>}
       <Panel title="Train or retrain">
         <p className="muted">Training compares the available classifiers, calibrates the selected model, and refreshes the active artifact. Fast mode reduces the search grid.</p>
-        <div className="button-row"><button className="button primary" disabled={busy} onClick={() => void train(true)}>{busy ? <LoaderCircle className="spin" size={16} /> : <Zap size={16} />} Train (fast)</button><button className="button" disabled={busy} onClick={() => void train(false)}>Full grid search</button></div>
+        <div className="button-row"><button className="button primary" disabled={busy} onClick={() => void train(true)}>{busy ? <LoaderCircle className="spin" size={16} /> : <Zap size={16} />} Train (fast)</button>{runtimeConfig?.full_grid_training_enabled ? <button className="button" disabled={busy} onClick={() => void train(false)}>Full grid search</button> : runtimeConfig && <span className="muted">Full grid search is disabled on Vercel to stay within its function time limit.</span>}</div>
       </Panel>
       {loading && !data ? <Loading /> : model ? <>
         <div className="kpi-grid four">
@@ -982,6 +983,10 @@ function DatasetPage() {
     const input = event.currentTarget.elements.namedItem("dataset-file");
     const file = input instanceof HTMLInputElement ? input.files?.[0] : undefined;
     if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setMessage("Dataset upload exceeds the 4 MB limit.");
+      return;
+    }
     const form = new FormData();
     form.set("file", file);
     setBusy(true);
@@ -1000,11 +1005,11 @@ function DatasetPage() {
     <>
       <PageHeading title="Dataset Management" description="Load or upload the AI4I dataset, review quality, and inspect engineered features." />
       <ErrorNotice message={error} />
-      {message && <Notice tone={message.toLowerCase().includes("failed") ? "warning" : "success"}>{message}</Notice>}
+      {message && <Notice tone={["failed", "exceeds"].some((word) => message.toLowerCase().includes(word)) ? "warning" : "success"}>{message}</Notice>}
       <Panel title="Load dataset">
         <div className="two-column">
           <div><h3>Official UCI dataset</h3><p className="muted">Download and validate the AI4I 2020 predictive-maintenance CSV.</p><button className="button primary" disabled={busy} onClick={() => void loadOfficial()}>{busy ? <LoaderCircle className="spin" size={16} /> : <Database size={16} />} Download / load UCI dataset</button></div>
-          <form onSubmit={(event) => void upload(event)}><h3>Upload CSV</h3><p className="muted">The file must match the supported AI4I dataset schema.</p><div className="button-row"><input name="dataset-file" type="file" accept=".csv,text/csv" required /><button className="button" disabled={busy} type="submit">Upload and validate</button></div></form>
+          <form onSubmit={(event) => void upload(event)}><h3>Upload CSV</h3><p className="muted">The file must match the supported AI4I dataset schema and be no larger than 4 MB.</p><div className="button-row"><input name="dataset-file" type="file" accept=".csv,text/csv" required /><button className="button" disabled={busy} type="submit">Upload and validate</button></div></form>
         </div>
       </Panel>
       {loading && !data ? <Loading /> : summary ? <>
