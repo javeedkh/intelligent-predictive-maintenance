@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+.venv311/
+env/
+
+# Environment
+.env
+
+# Data & artifacts (keep structure, ignore large generated binaries/db if desired)
+data/raw/*.csv
+data/processed/*.csv
+data/models/*.joblib
+data/models/*.json
+data/database/*.db
+data/database/*.sqlite
+
+# Testing & IDE
+.pytest_cache/
+.coverage
+htmlcov/
+.vscode/
+.idea/
+*.log
