@@ -8,19 +8,23 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 DATA_DIR = BASE_DIR / "data"
-RAW_DATA_DIR = DATA_DIR / "raw"
-PROCESSED_DATA_DIR = DATA_DIR / "processed"
-MODELS_DIR = DATA_DIR / "models"
 DATABASE_DIR = DATA_DIR / "database"
+
+def _configured_path(name: str, default: Path) -> Path:
+    path = Path(os.getenv(name, str(default)))
+    return path if path.is_absolute() else BASE_DIR / path
+
+
+RAW_DATA_DIR = _configured_path("RAW_DATA_DIR", DATA_DIR / "raw")
+PROCESSED_DATA_DIR = _configured_path("PROCESSED_DATA_DIR", DATA_DIR / "processed")
+MODELS_DIR = _configured_path("MODELS_DIR", DATA_DIR / "models")
 
 for _directory in (RAW_DATA_DIR, PROCESSED_DATA_DIR, MODELS_DIR, DATABASE_DIR):
     _directory.mkdir(parents=True, exist_ok=True)
 
-DATABASE_PATH = Path(
-    os.getenv("DATABASE_PATH", str(DATABASE_DIR / "predictive_maintenance.db"))
+DATABASE_PATH = _configured_path(
+    "DATABASE_PATH", DATABASE_DIR / "predictive_maintenance.db"
 )
-if not DATABASE_PATH.is_absolute():
-    DATABASE_PATH = BASE_DIR / DATABASE_PATH
 
 RAW_DATASET_PATH = RAW_DATA_DIR / "ai4i2020.csv"
 PROCESSED_DATASET_PATH = PROCESSED_DATA_DIR / "ai4i2020_cleaned.csv"
@@ -114,19 +118,6 @@ DEFAULT_SIMULATION_SEED = int(os.getenv("SIMULATION_SEED", "42"))
 
 APP_TITLE = "INTELLIGENT PREDICTIVE MAINTENANCE"
 APP_SUBTITLE = "AI-Powered Industrial Equipment Monitoring and Failure Prediction."
-
-PAGES = [
-    "Overview Dashboard",
-    "Live Sensor Monitoring",
-    "Failure Prediction",
-    "Machine Management",
-    "Maintenance Alerts",
-    "Sensor Analytics",
-    "Model Performance",
-    "Historical Records",
-    "Dataset Management",
-    "Settings",
-]
 
 MACHINE_TYPES = [
     "CNC Milling Center",

@@ -7,6 +7,10 @@ venv/
 .venv/
 .venv311/
 env/
+node_modules/
+.next/
+out/
+.vercel/
 
 # Environment
 .env

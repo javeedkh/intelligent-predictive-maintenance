@@ -6,7 +6,7 @@
 
 ## 1. Project Introduction
 
-The **Intelligent Predictive Maintenance System** is a production-structured industrial AI web platform built with **Python, Streamlit, Scikit-learn, XGBoost, Isolation Forest, SHAP, Plotly, and SQLite**. It enables manufacturing reliability teams to monitor machine telemetry, detect abnormal sensor patterns, predict equipment failure probabilities, explain model risk factors, manage industrial assets, and track maintenance alerts and historical interventions.
+The **Intelligent Predictive Maintenance System** is an industrial AI web platform with a **Next.js** frontend and **FastAPI** backend. It uses Scikit-learn, XGBoost, Isolation Forest, SHAP, and SQLite to monitor machine telemetry, detect abnormal sensor patterns, estimate equipment failure risk, explain model factors, manage assets, and track alerts and maintenance.
 
 ---
 
@@ -30,7 +30,7 @@ This system replaces reactive and static maintenance workflows with a modular pr
 
 1. Ingests and cleans official **UCI AI4I 2020 Predictive Maintenance** data without target leakage.
 2. Trains, compares, calibrates, and versions supervised failure classifiers alongside an unsupervised **Isolation Forest** anomaly detector.
-3. Provides an interactive **Streamlit** monitoring platform with persistent **SQLite** storage, configurable risk thresholds, SHAP-based feature explanations, rule-based inspection suggestions, and reproducible live sensor simulation.
+3. Provides a web interface with persistent **SQLite** storage, configurable risk thresholds, SHAP-based feature explanations, rule-based inspection suggestions, and reproducible live sensor simulation.
 
 ---
 
@@ -50,15 +50,16 @@ flowchart LR
     I --> J["Rule-Based Recommendation & Alert Engine"]
     I --> K["SQLite Database (8 Relational Tables)"]
     J --> K
-    K --> L["Streamlit Multi-Page Dashboard (10 Pages)"]
+    K --> L["FastAPI Backend"]
+    L --> M["Next.js Web Interface (10 Sections)"]
 ```
 
 ---
 
 ## 5. Technology Stack
 
-- **Frontend:** Streamlit, Plotly, Custom Industrial Navy & White CSS
-- **Backend:** Python 3.11+, Pandas, NumPy
+- **Frontend:** Next.js, React, TypeScript, Recharts
+- **Backend:** FastAPI, Python 3.11+, Pandas, NumPy
 - **Machine Learning & Explainability:** Scikit-learn, XGBoost, Isolation Forest, CalibratedClassifierCV, SHAP, Joblib
 - **Offline Visualization & Analysis:** Matplotlib, Seaborn, Jupyter Notebook
 - **Database:** SQLite3 with foreign keys, indexes, and transactional commits
@@ -131,11 +132,11 @@ The top candidate by held-out test **PR-AUC** is wrapped with `CalibratedClassif
 ## 11. Website Functionality (10 Pages)
 
 1. **Overview Dashboard** — Live database KPIs, health & prediction distributions, sensor trends, machine cards, recent alerts, and a clean empty state when no machines exist.
-2. **Live Sensor Monitoring** — Reproducible seeded simulator across 6 operating profiles with Start, Pause, Stop, Reset, Single Step, real-time Plotly charts, and automatic DB/alert persistence.
+2. **Live Sensor Monitoring** — Reproducible seeded simulator across 6 operating profiles with Start, Pause, Stop, Reset, Single Step, real-time charts, and automatic DB/alert persistence.
 3. **Failure Prediction** — Interactive single-machine inference with °C/K unit toggle, SHAP feature impact chart, Isolation Forest status, and suggested actions.
 4. **Machine Management** — Persistent CRUD for industrial machines, sensor/prediction histories, and maintenance activity logging.
 5. **Maintenance Alerts** — Deduplicated alert queue with `Open`, `Acknowledged`, and `Resolved` workflow transitions.
-6. **Sensor Analytics** — Filterable multi-machine Plotly distributions, trends, correlation heatmap, abnormality frequency, and CSV export.
+6. **Sensor Analytics** — Filterable multi-machine distributions, trends, correlation heatmap, abnormality frequency, and CSV export.
 7. **Model Performance** — Confusion matrix, ROC curve, PR curve, candidate model comparison, feature importances, model version history, and admin retraining.
 8. **Historical Records** — Searchable prediction logs, side-by-side record comparison, CSV export, and maintenance history.
 9. **Dataset Management** — Automatic UCI download, manual CSV upload validation, cleaning summary, EDA charts, and feature engineering audit.
@@ -160,27 +161,46 @@ SQLite (`data/database/predictive_maintenance.db`) with 8 normalized tables, for
 
 ## 13. Windows Installation & Run Commands
 
-```bat
-cd intelligent-predictive-maintenance
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-streamlit run app.py
+The Next.js UI and FastAPI service run in separate terminals. From the repository root, create a Python 3.11 environment and start the API:
+
+```powershell
+py -3.11 -m venv .venv311
+.\.venv311\Scripts\python.exe -m pip install -r requirements-api.txt
+$env:API_KEY = "local-dev-key"
+.\.venv311\Scripts\python.exe -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-If `streamlit` or `pip` executables are restricted by Windows policy, invoke via Python module syntax:
+In a second PowerShell terminal:
 
-```bat
-venv\Scripts\python.exe -m pip install -r requirements.txt
-venv\Scripts\python.exe -m streamlit run app.py
+```powershell
+Set-Location .\web
+npm ci
+$env:BACKEND_API_URL = "http://127.0.0.1:8000"
+$env:BACKEND_API_KEY = "local-dev-key"
+npm run dev
 ```
+
+Open `http://localhost:3000`.
+
+### Deploying the web app
+
+Deploy the backend and frontend separately:
+
+> **Access control:** The server-side API key keeps the backend secret out of browser code, but it does not authenticate visitors to the Next.js site. Restrict Vercel access with an authentication/protection layer before deploying this management interface publicly; otherwise visitors can use the site's proxy to change data, upload datasets, and start model training.
+
+1. **FastAPI backend:** Create a Python web service on a host such as Render. Set the build command to `pip install -r requirements-api.txt` and the start command to `uvicorn api.main:app --host 0.0.0.0 --port $PORT`. Configure `ENVIRONMENT=production`, a long random `API_KEY`, `DATABASE_PATH=/var/data/predictive_maintenance.db`, `RAW_DATA_DIR=/var/data/raw`, `PROCESSED_DATA_DIR=/var/data/processed`, and `MODELS_DIR=/var/data/models`. Attach a persistent disk mounted at `/var/data` so SQLite data, uploaded datasets, and trained model files survive deployments.
+2. **Next.js frontend:** Import this repository into Vercel and set **Root Directory** to `web`. Add `BACKEND_API_URL` as the backend base URL (without `/api`) and `BACKEND_API_KEY` as the same secret used by the backend. The API key is added by the server-side proxy and is not exposed to browser code.
+3. Load or upload a dataset and train the model from Dataset Management and Model Performance after the backend is deployed. The local database and model artifacts are intentionally not committed to Git.
+
+The backend health check is available at `/health`; authenticated application endpoints are under `/api/`.
 
 ---
 
 ## 14. Testing Instructions
 
 ```bat
-venv\Scripts\python.exe -m pytest -v
+.\.venv311\Scripts\python.exe -m pip install -r requirements.txt -r requirements-api.txt
+.\.venv311\Scripts\python.exe -m pytest -v
 ```
 
 ---
